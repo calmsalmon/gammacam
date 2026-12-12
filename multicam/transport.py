@@ -101,6 +101,18 @@ class CameraTransport(Protocol):
             camera_id: Camera identifier.
         """
 
+    def resolution(self, camera_id: str) -> tuple[int, int]:
+        """Return the encoded frame ``(width, height)`` for a camera.
+
+        Args:
+            camera_id: Camera identifier.
+
+        Returns:
+            tuple[int, int]: Dimensions, or ``(0, 0)`` when unknown
+                (legacy transports without this method).
+        """
+        return (0, 0)
+
 
 def encode_packet(sequence: int, payload: bytes) -> bytes:
     """Frame one payload as a bridge packet.
@@ -220,6 +232,9 @@ class SimulatedTransport:
     def is_connected(self, camera_id: str) -> bool:
         with self._lock:
             return camera_id in self._connected
+
+    def resolution(self, camera_id: str) -> tuple[int, int]:
+        return (self._width, self._height)
 
     def frames(
         self, camera_id: str, stop_event: threading.Event
@@ -425,6 +440,14 @@ class UsbTransport:
     def is_connected(self, camera_id: str) -> bool:
         with self._lock:
             return camera_id in self._managers
+
+    def resolution(self, camera_id: str) -> tuple[int, int]:
+        with self._lock:
+            manager = self._managers.get(camera_id)
+        info = getattr(manager, "info", None) if manager is not None else None
+        if info is not None:
+            return (int(info.width), int(info.height))
+        return (0, 0)
 
     def frames(
         self, camera_id: str, stop_event: threading.Event

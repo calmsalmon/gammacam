@@ -135,6 +135,29 @@ class TestDashboard(unittest.TestCase):
             self.assertIn(b"image/jpeg", chunk)
             self.assertGreater(len(chunk), 100)
 
+    def test_play_streams_jpeg_frames(self) -> None:
+        """Regression: /play must yield JPEGs, not crash on bytes frames.
+
+        Multicam recordings whose sidecar dimensions are 0x0 make
+        PlaybackManager deliver raw bytes blocks; the dashboard must
+        never hand those to cv2.imencode.
+        """
+        with _tempdir(self) as tmp:
+            client, system, rid = self._setup(tmp)
+            response = client.get(f"/play/{rid}", buffered=False)
+            self.assertEqual(response.status_code, 200)
+            chunks = []
+            for chunk in response.response:
+                chunks.append(chunk)
+                if b"image/jpeg" in chunk:
+                    break
+            response.close()
+            self.assertTrue(
+                any(b"image/jpeg" in c for c in chunks),
+                f"no JPEG chunk in {len(chunks)} chunk(s)",
+            )
+            self.assertIsNotNone(system)
+
     def test_no_password_accepted_over_http(self) -> None:
         # Routes must not echo or require credentials: health works
         # without any auth headers (vault was unlocked at startup).

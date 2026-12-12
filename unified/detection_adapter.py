@@ -99,6 +99,8 @@ class DetectionAdapter:
             source = self._vault.recording_path(record.recording_id)
         width, height = self._frame_dimensions(record.recording_id)
         if width <= 0 or height <= 0:
+            width, height = self._probe_dimensions(source, master_key)
+        if width <= 0 or height <= 0:
             return AnalysisReport(
                 recording_id=record.recording_id,
                 error="Recording metadata lacks frame dimensions",
@@ -331,6 +333,20 @@ class DetectionAdapter:
             if meta.recording_id == recording_id:
                 return meta.width, meta.height
         return 0, 0
+
+    def _probe_dimensions(
+        self, source: Path, master_key: bytes
+    ) -> tuple[int, int]:
+        """Probe dimensions of a legacy 0x0-sidecar recording."""
+        from camera.streaming_recorder import find_ffmpeg
+        from storage.playback_manager import probe_encrypted_dimensions
+
+        ffmpeg = find_ffmpeg()
+        if ffmpeg is None:
+            return (0, 0)
+        return probe_encrypted_dimensions(
+            self._vault, source, master_key, ffmpeg
+        )
 
     @staticmethod
     def _detection_row(

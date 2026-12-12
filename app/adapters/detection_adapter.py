@@ -17,7 +17,9 @@ This adapter probes for it honestly:
 from __future__ import annotations
 
 import importlib.util
+import queue
 import threading
+import time
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +43,9 @@ class EventDetectionService(Protocol):
 
     def on_frame(self, entry: CameraConfigEntry, frame: object) -> None:
         """Inspect one live frame (must never break streaming)."""
+
+    def stop(self) -> None:
+        """Stop any background detection worker."""
 
     def recent_events(self) -> list[dict[str, object]]:
         """Return recent detection events (newest first)."""
@@ -118,6 +123,9 @@ class UnavailableDetectionService:
         with self._lock:
             self._frames_seen += 1
 
+    def stop(self) -> None:
+        """No worker to stop (synchronous unavailable service)."""
+
     def recent_events(self) -> list[dict[str, object]]:
         """Return stored real events (empty while unavailable)."""
         return self._storage.detections()
@@ -184,35 +192,54 @@ class _StorageReporter:
 
 
 class _LiveDetectionService:
-    """Bridge to the core VisionPipeline when present.
+    """Continuous live YOLO over USB frames (background worker).
 
-    The real pipeline API is::
-
-        VisionPipeline(config, video_source, detectors, tracker,
-                       event_engine, reporter)
-        pipeline.process_frame(VideoFrame) -> None
-
-    Events/detections flow back out through the injected
-    ``Reporter`` (see :class:`_StorageReporter`); ``process_frame``
-    returns nothing, so the previous code that read events off a
-    return value was broken by design and is replaced here.
+    ``on_frame`` (called from the capture thread) only counts and
+    enqueues every Nth frame into a size-1 drop-oldest queue, so
+    recording/streaming never wait for inference. One worker thread
+    loads YOLO once, drains the queue through the existing
+    ``VisionPipeline``, and reports via ``_StorageReporter`` into
+    ``/api/detections``. Inference errors are recorded, never raised.
     """
 
-    def __init__(self, storage: EncryptedStorageAdapter, model_path: Path) -> None:
+    FRAME_STRIDE = 5
+    QUEUE_SIZE = 1
+
+    def __init__(
+        self,
+        storage: EncryptedStorageAdapter,
+        model_path: Path,
+        frame_stride: int = FRAME_STRIDE,
+    ) -> None:
         self._storage = storage
         self._model_path = model_path
         self._lock = threading.Lock()
         self._frames_seen = 0
+        self._frames_enqueued = 0
+        self._frames_processed = 0
+        self._frames_dropped = 0
+        self._last_error = ""
         self._pipeline: object | None = None
         self._source: object | None = None
         self._reporter: _StorageReporter | None = None
         self._error = ""
         self._start_error: str | None = None
+        self._stride = max(1, int(frame_stride))
+        self._queue: queue.Queue[tuple[CameraConfigEntry, object]] = queue.Queue(
+            maxsize=self.QUEUE_SIZE
+        )
+        self._stop = threading.Event()
+        self._worker: threading.Thread | None = None
         try:
             self._pipeline, self._source, self._reporter = self._build_pipeline()
         except Exception as err:  # noqa: BLE001 - reported honestly
             self._start_error = f"Local detection failed to start: {err}"
             self._storage.record_detection_error(self._start_error)
+        if self._pipeline is not None:
+            self._worker = threading.Thread(
+                target=self._run_worker, daemon=True, name="live-yolo"
+            )
+            self._worker.start()
 
     def _build_pipeline(self) -> tuple[object, object, _StorageReporter]:
         """Construct the VisionPipeline from local files only."""
@@ -245,36 +272,87 @@ class _LiveDetectionService:
         """Return live/unavailable detection status."""
         with self._lock:
             frames = self._frames_seen
+            enqueued = self._frames_enqueued
+            processed = self._frames_processed
+            dropped = self._frames_dropped
+            last_error = self._last_error
         available = self._pipeline is not None
         return {
             "available": available,
             "active": available,
-            "processing": available,
+            "processing": available and not self._stop.is_set(),
             "frames_inspected": frames,
-            "error": self._start_error or "",
+            "frames_enqueued": enqueued,
+            "frames_processed": processed,
+            "frames_dropped": dropped,
+            "frame_stride": self._stride,
+            "error": last_error or self._start_error or "",
             "model_path": str(self._model_path),
         }
 
     def on_frame(self, entry: CameraConfigEntry, frame: object) -> None:
-        """Feed one live frame to the local pipeline."""
-        if self._pipeline is None or self._source is None or self._reporter is None:
+        """Enqueue every Nth live frame for the YOLO worker (non-blocking)."""
+        if self._pipeline is None or self._stop.is_set():
             return
         with self._lock:
             self._frames_seen += 1
-        self._reporter.set_camera(entry.camera_id)
-        try:
-            # LiveFrameSource wraps the raw array in a VideoFrame and
-            # hands it to the pipeline; process_frame consumes it
-            # synchronously and reports back via _StorageReporter.
-            self._source.submit_frame(frame)  # type: ignore[attr-defined]
-            queued = self._source.read()  # type: ignore[attr-defined]
-            if queued is not None:
-                self._pipeline.process_frame(queued)  # type: ignore[attr-defined]
-        except Exception as err:  # noqa: BLE001 - never break streaming
-            self._storage.record_detection_error(
-                f"Detection error on {entry.camera_id}: {err}"
-            )
+            seen = self._frames_seen
+        if seen % self._stride != 0:
             return
+        item = (entry, frame)
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+                with self._lock:
+                    self._frames_dropped += 1
+            except queue.Empty:
+                pass
+            try:
+                self._queue.put_nowait(item)
+            except queue.Full:
+                with self._lock:
+                    self._frames_dropped += 1
+                return
+        with self._lock:
+            self._frames_enqueued += 1
+
+    def _run_worker(self) -> None:
+        """Drain queued frames through YOLO/pipeline until stopped."""
+        assert self._pipeline is not None
+        assert self._source is not None
+        assert self._reporter is not None
+        while not self._stop.is_set():
+            try:
+                entry, frame = self._queue.get(timeout=0.25)
+            except queue.Empty:
+                continue
+            self._reporter.set_camera(entry.camera_id)
+            try:
+                self._source.submit_frame(frame, timestamp=time.time())  # type: ignore[attr-defined]
+                queued = self._source.read()  # type: ignore[attr-defined]
+                if queued is not None:
+                    self._pipeline.process_frame(queued)  # type: ignore[attr-defined]
+                    with self._lock:
+                        self._frames_processed += 1
+                        self._last_error = ""
+            except Exception as err:  # noqa: BLE001 - never crash worker/stream
+                message = f"Detection error on {entry.camera_id}: {err}"
+                with self._lock:
+                    self._last_error = message
+                self._storage.record_detection_error(message)
+
+    def stop(self) -> None:
+        """Stop the worker thread (idempotent)."""
+        self._stop.set()
+        if self._worker is not None:
+            self._worker.join(timeout=5.0)
+        if self._source is not None:
+            try:
+                self._source.stop()  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 - cleanup best-effort
+                pass
 
     def recent_events(self) -> list[dict[str, object]]:
         """Return stored real detection events."""

@@ -280,9 +280,15 @@ class StreamManager:
                         continue
                     yield block
 
+            width, height = _transport_resolution(worker.transport, camera_id)
+            if (width <= 0 or height <= 0) and worker.context.descriptor is not None:
+                width = worker.context.descriptor.capabilities.width
+                height = worker.context.descriptor.capabilities.height
             staged = vault.store_stream(
                 _blocks(),
                 duration_seconds=duration_seconds,
+                width=width,
+                height=height,
                 camera_index=_camera_index(camera_id),
                 codec="libx264",
                 container="matroska",
@@ -529,6 +535,18 @@ class StreamManager:
         if callable(factory):
             return factory(camera_id)
         return factory
+
+
+def _transport_resolution(transport: object, camera_id: str) -> tuple[int, int]:
+    """Return a transport's encoded ``(width, height)`` when known."""
+    resolution = getattr(transport, "resolution", None)
+    if callable(resolution):
+        try:
+            width, height = resolution(camera_id)
+            return int(width), int(height)
+        except Exception:  # noqa: BLE001 - dimensions optional metadata
+            logger.debug("transport resolution lookup failed", exc_info=True)
+    return (0, 0)
 
 
 def _camera_index(camera_id: str) -> int:

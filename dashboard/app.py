@@ -252,7 +252,12 @@ def _jpeg_frame(frame: object, simulated: bool) -> bytes:
             )
         except Exception:  # noqa: BLE001 - overlay best-effort
             pass
-    ok, buffer = cv2.imencode(".jpg", frame)  # type: ignore[arg-type]
+    if isinstance(frame, (bytes, bytearray, memoryview)):
+        return b""
+    try:
+        ok, buffer = cv2.imencode(".jpg", frame)  # type: ignore[arg-type]
+    except cv2.error:
+        return b""
     return buffer.tobytes() if ok else b""
 
 

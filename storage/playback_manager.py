@@ -17,6 +17,7 @@ reported in the status message.
 from __future__ import annotations
 
 import logging
+import re
 import subprocess
 import threading
 from collections.abc import Callable
@@ -35,6 +36,73 @@ logger = logging.getLogger(__name__)
 
 FrameSink = Callable[[object], None]
 _DECODE_READ = 1024 * 1024
+_VIDEO_SIZE_RE = re.compile(r"Video:.*?(\d{2,5})x(\d{2,5})(?:\s|,)")
+
+
+def probe_encrypted_dimensions(
+    owner: object, source: Path, master_key: bytes, ffmpeg: str
+) -> tuple[int, int]:
+    """Probe an encrypted recording's dimensions without plaintext files.
+
+    Decrypts authenticated blocks into FFmpeg's stdin and parses the
+    ``WxH`` on its ``Stream`` line from stderr.
+
+    Args:
+        owner: Object exposing ``_encryption`` and optionally
+            ``_vault_config_id()`` (a PlaybackManager or adapter).
+        source: Encrypted ``.enc`` path.
+        master_key: Vault master key.
+        ffmpeg: FFmpeg executable path.
+
+    Returns:
+        tuple[int, int]: ``(width, height)`` or ``(0, 0)``.
+    """
+    encryption = getattr(owner, "_encryption", None)
+    if encryption is None:
+        encryption = getattr(owner, "_vault", None)
+        encryption = getattr(encryption, "encryption_manager", None)
+    if encryption is None or not source.exists():
+        return (0, 0)
+    config_id_fn = getattr(owner, "_vault_config_id", None)
+    expected = config_id_fn() if callable(config_id_fn) else None
+    try:
+        process = subprocess.Popen(
+            [ffmpeg, "-hide_banner", "-i", "-"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+    except OSError:
+        return (0, 0)
+    assert process.stdin is not None and process.stderr is not None
+
+    def _feed() -> None:
+        try:
+            for block in encryption.decrypt_iter(
+                source, master_key, expected_vault_id=expected
+            ):
+                process.stdin.write(block)  # type: ignore[union-attr]
+        except Exception:  # noqa: BLE001 - probe best-effort
+            pass
+        finally:
+            try:
+                process.stdin.close()  # type: ignore[union-attr]
+            except OSError:
+                pass
+
+    thread = threading.Thread(target=_feed, daemon=True)
+    thread.start()
+    try:
+        assert process.stderr is not None
+        err = process.stderr.read() or b""
+        process.wait(timeout=30.0)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        process.kill()
+        return (0, 0)
+    thread.join(timeout=5.0)
+    match = _VIDEO_SIZE_RE.search(err.decode("utf-8", errors="ignore"))  # type: ignore[union-attr]
+    if match is None:
+        return (0, 0)
+    return int(match.group(1)), int(match.group(2))
 
 
 class PlaybackManager:
@@ -299,8 +367,26 @@ class PlaybackManager:
         """
         for meta in self._vault.list_recordings():
             if meta.recording_id == record.recording_id:
-                return meta.width, meta.height
+                if meta.width > 0 and meta.height > 0:
+                    return meta.width, meta.height
+                return self._probe_dimensions(record)
         return 0, 0
+
+    def _probe_dimensions(
+        self, record: IndexedRecording
+    ) -> tuple[int, int]:
+        """Probe dimensions of an encrypted recording via FFmpeg stderr."""
+        ffmpeg = self._ffmpeg_path or self._find_ffmpeg()
+        if ffmpeg is None:
+            return (0, 0)
+        try:
+            master_key = self._vault.require_master_key()
+        except Exception:  # noqa: BLE001 - dimensions unavailable
+            return (0, 0)
+        source = self._vault.vault_dir / record.storage_path
+        if not source.exists():
+            source = self._vault.recording_path(record.recording_id)
+        return probe_encrypted_dimensions(self, source, master_key, ffmpeg)
 
     def _consume_frames(
         self,
@@ -357,7 +443,10 @@ class PlaybackManager:
             frame: Decoded frame (ndarray) or raw block.
         """
         if self._frame_sink is not None:
-            self._frame_sink(frame)
+            try:
+                self._frame_sink(frame)
+            except Exception:  # noqa: BLE001 - sink failure must not kill playback
+                logger.debug("playback frame sink raised", exc_info=True)
             return
         try:
             import cv2

@@ -92,6 +92,10 @@ class SecurityApplication:
     def stop(self) -> None:
         """Stop live streams and the HTTP server."""
         self.live.close_all()
+        try:
+            self.detection.stop()
+        except Exception:  # noqa: BLE001 - shutdown must not mask errors
+            pass
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
