@@ -20,7 +20,33 @@ __all__ = ["DatabaseManager", "SCHEMA_VERSION"]
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+_SCHEMA_V2_ADDITIONS = """
+CREATE TABLE IF NOT EXISTS detections (
+    detection_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_id TEXT NOT NULL
+        REFERENCES recordings(recording_id) ON DELETE CASCADE,
+    camera_id TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    class_name TEXT NOT NULL DEFAULT '',
+    confidence REAL NOT NULL DEFAULT 0,
+    track_id INTEGER,
+    frame_index INTEGER NOT NULL DEFAULT 0,
+    timestamp_seconds REAL NOT NULL DEFAULT 0,
+    description TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_detections_recording
+    ON detections(recording_id);
+CREATE INDEX IF NOT EXISTS idx_detections_kind
+    ON detections(kind);
+CREATE INDEX IF NOT EXISTS idx_detections_class
+    ON detections(class_name);
+CREATE INDEX IF NOT EXISTS idx_detections_camera
+    ON detections(camera_id);
+"""
 
 _SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS recordings (
@@ -116,6 +142,19 @@ class DatabaseManager:
         """
         if from_version < 1:
             conn.executescript(_SCHEMA_V1)
+            from_version = 1
+        if from_version < 2:
+            # v2 (additive): detections table + recordings.source.
+            conn.executescript(_SCHEMA_V2_ADDITIONS)
+            columns = {
+                str(r[1])
+                for r in conn.execute("PRAGMA table_info(recordings)")
+            }
+            if "source" not in columns:
+                conn.execute(
+                    "ALTER TABLE recordings "
+                    "ADD COLUMN source TEXT NOT NULL DEFAULT ''"
+                )
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             conn.commit()
             logger.info("Database migrated to schema v%d", SCHEMA_VERSION)
@@ -465,6 +504,133 @@ class DatabaseManager:
                 self._row_to_record(row, self._tags_for(row["recording_id"]))
                 for row in rows
             ]
+
+    # -- Detections (v2) -------------------------------------------------------------
+
+    def insert_detections(self, rows: list[dict[str, object]]) -> int:
+        """Insert detection/event rows for one recording (transactional).
+
+        Args:
+            rows: Dicts with keys recording_id, camera_id, source,
+                kind, class_name, confidence, track_id, frame_index,
+                timestamp_seconds, description, created_at.
+
+        Returns:
+            int: Number of rows inserted.
+        """
+        if not rows:
+            return 0
+        with self._lock:
+            self._require_open()
+            assert self._conn is not None
+            with self._conn:
+                self._conn.executemany(
+                    """
+                    INSERT INTO detections (
+                        recording_id, camera_id, source, kind, class_name,
+                        confidence, track_id, frame_index,
+                        timestamp_seconds, description, created_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            r["recording_id"], r.get("camera_id", ""),
+                            r.get("source", ""), r["kind"],
+                            r.get("class_name", ""),
+                            float(r.get("confidence", 0.0) or 0.0),
+                            r.get("track_id"), int(r.get("frame_index", 0)),
+                            float(r.get("timestamp_seconds", 0.0) or 0.0),
+                            r.get("description", ""), r["created_at"],
+                        )
+                        for r in rows
+                    ],
+                )
+            return len(rows)
+
+    def detections_for_recording(self, recording_id: str) -> list[sqlite3.Row]:
+        """Return all detection rows for one recording, in frame order.
+
+        Args:
+            recording_id: Full or prefix id.
+        """
+        with self._lock:
+            self._require_open()
+            assert self._conn is not None
+            record = self.get_recording(recording_id)
+            if record is None:
+                return []
+            return list(
+                self._conn.execute(
+                    "SELECT * FROM detections WHERE recording_id = ? "
+                    "ORDER BY frame_index, detection_id",
+                    (record.recording_id,),
+                ).fetchall()
+            )
+
+    def search_detections(
+        self,
+        class_name: str = "",
+        camera_id: str = "",
+        kind: str = "",
+    ) -> list[sqlite3.Row]:
+        """Search detections by class/camera/kind (metadata only).
+
+        Args:
+            class_name: Exact class (e.g. ``person``), empty = any.
+            camera_id: Exact camera, empty = any.
+            kind: ``detection`` or ``event``, empty = any.
+
+        Returns:
+            list[sqlite3.Row]: Matching rows, newest last.
+        """
+        with self._lock:
+            self._require_open()
+            assert self._conn is not None
+            conditions: list[str] = []
+            params: list[object] = []
+            if class_name:
+                conditions.append("class_name = ?")
+                params.append(class_name)
+            if camera_id:
+                conditions.append("camera_id = ?")
+                params.append(camera_id)
+            if kind:
+                conditions.append("kind = ?")
+                params.append(kind)
+            where = (
+                "WHERE " + " AND ".join(conditions) if conditions else ""
+            )
+            return list(
+                self._conn.execute(
+                    f"SELECT * FROM detections {where} "
+                    "ORDER BY created_at, detection_id",
+                    params,
+                ).fetchall()
+            )
+
+    def set_source(self, recording_id: str, source: str) -> bool:
+        """Set a recording's origin (``camera_N`` or ``upload``).
+
+        Args:
+            recording_id: Full or prefix id.
+            source: Origin label.
+
+        Returns:
+            bool: Whether a row was updated.
+        """
+        with self._lock:
+            self._require_open()
+            assert self._conn is not None
+            record = self.get_recording(recording_id)
+            if record is None:
+                return False
+            with self._conn:
+                self._conn.execute(
+                    "UPDATE recordings SET source = ? "
+                    "WHERE recording_id = ?",
+                    (source, record.recording_id),
+                )
+            return True
 
     # -- Internals -----------------------------------------------------------------
 

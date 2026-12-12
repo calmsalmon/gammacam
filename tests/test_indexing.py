@@ -89,7 +89,7 @@ class TestMigrations(unittest.TestCase):
             db_path = Path(tmp) / "recordings.db"
             db = DatabaseManager(db_path)
             db.initialize()
-            self.assertEqual(db.schema_version, 1)
+            self.assertEqual(db.schema_version, 2)
             db.close()
 
     def test_reopen_preserves_data(self) -> None:
@@ -101,7 +101,7 @@ class TestMigrations(unittest.TestCase):
             db.close()
             reopened = DatabaseManager(db_path)
             reopened.initialize()
-            self.assertEqual(reopened.schema_version, 1)
+            self.assertEqual(reopened.schema_version, 2)
             found = reopened.get_recording("a" * 32)
             self.assertIsNotNone(found)
             reopened.close()

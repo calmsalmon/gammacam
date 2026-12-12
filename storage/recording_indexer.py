@@ -38,7 +38,10 @@ def automatic_tags(metadata: RecordingMetadata) -> list[str]:
     Returns:
         list[str]: Tag names (normalized lowercase).
     """
-    tags = [f"camera_{metadata.camera_index}", "recording_source"]
+    if metadata.camera_index < 0:
+        tags = ["upload", "recording_source"]
+    else:
+        tags = [f"camera_{metadata.camera_index}", "recording_source"]
     try:
         moment = datetime.fromisoformat(metadata.created_at)
     except ValueError:
@@ -102,13 +105,15 @@ class RecordingIndexer:
             relative = enc_path.relative_to(self._vault_dir).as_posix()
         except ValueError:
             relative = enc_path.as_posix()
+        # camera_index < 0 marks a user upload (no camera identity).
+        is_upload = metadata.camera_index < 0
         record = IndexedRecording(
             recording_id=metadata.recording_id,
             filename=enc_path.name,
             storage_path=relative,
             timestamp=metadata.created_at,
             duration_seconds=metadata.duration_seconds,
-            camera_id=f"camera_{metadata.camera_index}",
+            camera_id="" if is_upload else f"camera_{metadata.camera_index}",
             file_size=metadata.ciphertext_size,
             encryption_algorithm="AES-256-GCM",
             encryption_version=1,

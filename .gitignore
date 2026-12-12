@@ -1,0 +1,10 @@
+# Local runtime data (vault, exports, acceptance artifacts) — never commit secrets/recordings
+data/
+acceptance_*.jpg
+acceptance_*.mkv
+
+# Python caches (existing tracked .pyc files are untouched by this rule)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
