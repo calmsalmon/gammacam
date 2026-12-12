@@ -45,6 +45,19 @@
 - **F-strings:** Use f-strings (`f"User {user_id}"`) for string formatting instead of `%` formatting or `.format()`.
 - **Docstrings:** Write Google-style docstrings (`"""Summary..."""`) for public modules, classes, and complex functions explaining *Args*, *Returns*, and *Raises*. Use inline `#` comments only to explain *why* non-obvious logic exists.
 
-## 7. Agent Output Rules
+## 7. Cross-Platform Portability & Efficiency
+- **Standard library first:** Prefer built-in modules (`pathlib`, `json`, `sqlite3`, `urllib`, `concurrent.futures`, `itertools`) over heavy third-party dependencies unless external libraries provide clear, necessary value.
+- **OS-agnostic execution:**
+  - Never hardcode OS-specific paths (`/tmp/...`, `C:\...`), line endings (`\r\n`), or shell commands (`rm -rf`, `dir`). Use `tempfile`, `shutil`, and `sys.executable`.
+  - Explicitly pass `encoding="utf-8"` when opening or reading text files to prevent Windows/Linux locale mismatches.
+  - Use `os.environ.get()` with sensible defaults rather than assuming system-specific environment variables exist.
+- **Memory & streaming efficiency:**
+  - Use generators, `yield`, and `itertools` instead of building large intermediate lists in memory.
+  - Stream large files and HTTP responses in chunks rather than calling `.read()` or `.json()` on unbounded payloads.
+  - Prefer `set` or `dict` for membership lookups ($O(1)$) instead of scanning `list` or `tuple` collections ($O(n)$).
+  - Use `__slots__` or `@dataclass(slots=True)` on frequently instantiated classes to minimize memory footprint.
+- **Lazy evaluation & caching:** Defer expensive imports, network clients, or heavy computations until needed, and use `functools.lru_cache` or `functools.cache` for pure, repeated lookups.
+
+## 8. Agent Output Rules
 - **No placeholders:** Always output complete, runnable code. Never leave `# TODO: implement` or `# ... rest of code` unless specifically requested.
 - **Match existing conventions:** Before editing a repository, inspect `pyproject.toml`, linter configurations (Ruff, mypy, pyright), and surrounding files, and adhere to existing patterns.
