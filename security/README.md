@@ -50,6 +50,10 @@ pip install -r requirements.txt        # setup only
 python -m security create --vault portable_vault
 python -m security create --vault portable_vault --recovery
 
+# export one recording to a playable file (validated, atomic;
+# extension auto-corrected to the true container, e.g. .mkv)
+python -m security export --vault portable_vault <id> --destination clip.mp4
+
 # record 10 s from the camera straight into the vault
 python -m security record --vault portable_vault --camera 0
 
@@ -63,6 +67,19 @@ python -m security change-password --vault portable_vault
 # performance
 python -m security benchmark --size-mb 32
 ```
+
+## Video export
+
+`export_recording(vault, recording_id, destination, overwrite=False)`
+returns a structured `ExportResult`. Decryption produces the
+original encoded bytes bit-for-bit (**no re-encoding** — codec,
+container, resolution, fps, timestamps all preserved), written to a
+temp file in the destination directory, validated (size vs
+authenticated metadata, OpenCV open+decode, resolution match), then
+atomically renamed. Failures delete the temp file; the `.enc`
+original is only ever read. The destination suffix is corrected to
+the detected container (Matroska → `.mkv`, MP4 → `.mp4`, AVI →
+`.avi`). Exports are plaintext — outside vault protection.
 
 ## Programmatic use
 

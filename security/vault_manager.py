@@ -65,10 +65,26 @@ class VaultManager:
         vault_dir: Path,
         chunk_size: int = 1024 * 1024,
         inactivity_lock_seconds: float = 300.0,
+        indexer: object | None = None,
     ) -> None:
+        """Initialize the vault manager.
+
+        Args:
+            vault_dir: Vault root directory.
+            chunk_size: Plaintext bytes per encrypted chunk.
+            inactivity_lock_seconds: Auto-lock after this many idle
+                seconds (0 disables auto-lock).
+            indexer: Optional object with
+                ``index_recording(metadata)`` (see
+                ``storage.RecordingIndexer``).  When set, every
+                *finalized* recording is indexed automatically.
+                Indexing failure is logged, never allowed to lose
+                the recording itself.
+        """
         self._dir = Path(vault_dir)
         self._encryption = EncryptionManager(chunk_size=chunk_size)
         self._inactivity_lock = float(inactivity_lock_seconds)
+        self._indexer = indexer
         self._lock = threading.RLock()
         self._master_key: bytearray | None = None
         self._config: VaultConfigData | None = None
@@ -324,44 +340,39 @@ class VaultManager:
         Raises:
             VaultLockedError: If the vault is locked.
         """
+        config, master_key = self._snapshot_key()
+        recording_id = uuid.uuid4().hex
+        enc_name = f"recording_{recording_id[:12]}.enc"
+        destination = self._dir / RECORDINGS_DIR / enc_name
         with self._lock:
-            self._require_unlocked()
-            assert self._config is not None and self._master_key is not None
-            recording_id = uuid.uuid4().hex
-            enc_name = f"recording_{recording_id[:12]}.enc"
-            destination = self._dir / RECORDINGS_DIR / enc_name
             self._ensure_layout()
-            chunk_count, plaintext_size = self._encryption.encrypt_file(
-                Path(source),
-                destination,
-                bytes(self._master_key),
-                self._config.vault_id,
-                recording_id,
-            )
-            metadata = RecordingMetadata(
-                recording_id=recording_id,
-                vault_id=self._config.vault_id,
-                created_at=datetime.now(timezone.utc).isoformat(),
-                duration_seconds=float(duration_seconds),
-                width=int(width),
-                height=int(height),
-                fps=float(fps),
-                plaintext_size=plaintext_size,
-                ciphertext_size=destination.stat().st_size,
-                chunk_count=chunk_count,
-                frame_count=int(frame_count),
-                camera_index=int(camera_index),
-                codec=codec,
-            )
-            meta_path = (
-                self._dir / METADATA_DIR / f"{recording_id[:12]}.json"
-            )
-            meta_path.write_text(
-                json.dumps(metadata.to_dict(), indent=2),
-                encoding="utf-8",
-            )
+        chunk_count, plaintext_size = self._encryption.encrypt_file(
+            Path(source),
+            destination,
+            master_key,
+            config.vault_id,
+            recording_id,
+        )
+        metadata = RecordingMetadata(
+            recording_id=recording_id,
+            vault_id=config.vault_id,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            duration_seconds=float(duration_seconds),
+            width=int(width),
+            height=int(height),
+            fps=float(fps),
+            plaintext_size=plaintext_size,
+            ciphertext_size=destination.stat().st_size,
+            chunk_count=chunk_count,
+            frame_count=int(frame_count),
+            camera_index=int(camera_index),
+            codec=codec,
+        )
+        with self._lock:
+            self._write_metadata(metadata)
+            self._index(metadata)
             self._touch()
-            return metadata
+        return metadata
 
     def store_stream(
         self,
@@ -401,52 +412,57 @@ class VaultManager:
             VaultLockedError: If the vault is locked.
             IntegrityError: If the stream is empty.
         """
+        # Snapshot key+config, then encrypt WITHOUT holding the vault
+        # lock: concurrent recording sessions (multi-camera) must not
+        # serialize behind one long stream consumption.
+        config, master_key = self._snapshot_key()
+        recording_id = uuid.uuid4().hex
+        enc_name = f"recording_{recording_id[:12]}.enc"
+        # Unfinalized streams stage in temporary/ as .enc.part so a
+        # failed/interrupted recording never looks like a vault entry.
+        subdir = RECORDINGS_DIR if finalize else TEMP_DIR
+        suffix = ".enc" if finalize else ".enc.part"
+        destination = self._dir / subdir / (enc_name[:-4] + suffix)
+        with self._lock:
+            self._ensure_layout()
+        chunk_count, plaintext_size = self._encryption.encrypt_stream(
+            chunks,
+            destination,
+            master_key,
+            config.vault_id,
+            recording_id,
+        )
+        # Late metadata (duration/fps/frames) is only known once
+        # the producer finishes; the recorder supplies it here.
+        if metadata_provider is not None:
+            provided = metadata_provider()
+            duration_seconds = float(
+                provided.get("duration_seconds", duration_seconds) or 0.0
+            )
+            fps = float(provided.get("fps", fps) or 0.0)
+            frame_count = int(provided.get("frame_count", frame_count) or 0)
+        metadata = RecordingMetadata(
+            recording_id=recording_id,
+            vault_id=config.vault_id,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            duration_seconds=float(duration_seconds),
+            width=int(width),
+            height=int(height),
+            fps=float(fps),
+            plaintext_size=plaintext_size,
+            ciphertext_size=destination.stat().st_size,
+            chunk_count=chunk_count,
+            frame_count=int(frame_count),
+            camera_index=int(camera_index),
+            codec=codec or container,
+        )
         with self._lock:
             self._require_unlocked()
-            assert self._config is not None and self._master_key is not None
-            recording_id = uuid.uuid4().hex
-            enc_name = f"recording_{recording_id[:12]}.enc"
-            # Unfinalized streams stage in temporary/ as .enc.part so a
-            # failed/interrupted recording never looks like a vault entry.
-            subdir = RECORDINGS_DIR if finalize else TEMP_DIR
-            suffix = ".enc" if finalize else ".enc.part"
-            destination = self._dir / subdir / (enc_name[:-4] + suffix)
-            self._ensure_layout()
-            chunk_count, plaintext_size = self._encryption.encrypt_stream(
-                chunks,
-                destination,
-                bytes(self._master_key),
-                self._config.vault_id,
-                recording_id,
-            )
-            # Late metadata (duration/fps/frames) is only known once
-            # the producer finishes; the recorder supplies it here.
-            if metadata_provider is not None:
-                provided = metadata_provider()
-                duration_seconds = float(
-                    provided.get("duration_seconds", duration_seconds) or 0.0
-                )
-                fps = float(provided.get("fps", fps) or 0.0)
-                frame_count = int(provided.get("frame_count", frame_count) or 0)
-            metadata = RecordingMetadata(
-                recording_id=recording_id,
-                vault_id=self._config.vault_id,
-                created_at=datetime.now(timezone.utc).isoformat(),
-                duration_seconds=float(duration_seconds),
-                width=int(width),
-                height=int(height),
-                fps=float(fps),
-                plaintext_size=plaintext_size,
-                ciphertext_size=destination.stat().st_size,
-                chunk_count=chunk_count,
-                frame_count=int(frame_count),
-                camera_index=int(camera_index),
-                codec=codec or container,
-            )
             if finalize:
                 self._write_metadata(metadata)
+                self._index(metadata)
             self._touch()
-            return metadata
+        return metadata
 
     def commit_stream(self, metadata: RecordingMetadata) -> Path:
         """Finalize a staged (``finalize=False``) stream recording.
@@ -470,6 +486,7 @@ class VaultManager:
             destination = self._dir / RECORDINGS_DIR / f"recording_{short}.enc"
             part.replace(destination)
             self._write_metadata(metadata)
+            self._index(metadata)
             self._touch()
             return destination
 
@@ -485,6 +502,45 @@ class VaultManager:
             part.unlink(missing_ok=True)
         except OSError:
             pass
+
+    def _snapshot_key(self) -> tuple[VaultConfigData, bytes]:
+        """Copy the master key + config under lock for unlocked use.
+
+        Encryption then proceeds without holding the vault lock, so
+        concurrent sessions (e.g. multiple cameras) do not serialize
+        behind one another.  A later ``lock()`` cannot corrupt an
+        in-flight snapshot (it is an independent ``bytes`` copy).
+
+        Returns:
+            tuple[VaultConfigData, bytes]: Config and key copy.
+
+        Raises:
+            VaultLockedError: If locked or idle-expired.
+        """
+        with self._lock:
+            self._require_unlocked()
+            assert self._config is not None and self._master_key is not None
+            return self._config, bytes(self._master_key)
+
+    def _index(self, metadata: RecordingMetadata) -> None:
+        """Index a finalized recording when an indexer is configured.
+
+        Indexing failure is logged and swallowed: the encrypted
+        recording on disk is the source of truth and remains valid;
+        ``storage recover`` can re-index it later.
+
+        Args:
+            metadata: Finalized recording metadata.
+        """
+        if self._indexer is None:
+            return
+        try:
+            self._indexer.index_recording(metadata)  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - never lose a recording to indexing
+            logger.exception(
+                "Indexing failed for %s; recording kept, run recover",
+                metadata.recording_id[:12],
+            )
 
     def _write_metadata(self, metadata: RecordingMetadata) -> None:
         """Write the metadata sidecar JSON for a recording.
