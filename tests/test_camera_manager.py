@@ -20,6 +20,13 @@ class FakeFrame:
     def __init__(self, shape: tuple[int, int, int] = (720, 1280, 3)) -> None:
         self.shape = shape
 
+    def tobytes(self) -> bytes:
+        """Return a zero-filled byte string of the frame's size."""
+        count = 1
+        for dim in self.shape:
+            count *= dim
+        return b"\x00" * count
+
 
 class FakeCapture:
     """Fake ``cv2.VideoCapture`` with scripted behavior."""

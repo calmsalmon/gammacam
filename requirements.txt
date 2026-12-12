@@ -1,3 +1,8 @@
 # NeoDev 2026 dependencies (setup only: pip install -r requirements.txt)
 opencv-python>=4.8
 numpy>=1.26
+# Encrypted vault: AES-256-GCM (cryptography) + Argon2id KDF (argon2-cffi)
+cryptography>=42
+argon2-cffi>=23
+# Plaintext-free streaming encode: bundled FFmpeg binary (no system install)
+imageio-ffmpeg>=0.5

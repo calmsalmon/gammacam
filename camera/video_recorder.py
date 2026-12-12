@@ -96,10 +96,14 @@ class VideoRecorder:
         manager: CameraManager,
         writer_factory: WriterFactory | None = None,
         clock: Clock = time.monotonic,
+        on_recorded: Callable[[RecordingResult], Path | None] | None = None,
     ) -> None:
         self._manager = manager
         self._writer_factory = writer_factory or _default_writer_factory
         self._clock = clock
+        # Optional post-record hook (e.g. encrypted-vault storage).
+        # Invoked only after a verified SUCCESS recording.
+        self._on_recorded = on_recorded
         self._lock = threading.RLock()
         self._is_recording = False
 
@@ -226,7 +230,7 @@ class VideoRecorder:
                 "%.2fs)", output_path, counters.frames_captured,
                 actual_fps, elapsed,
             )
-            return RecordingResult(
+            result = RecordingResult(
                 status=RecordingStatus.SUCCESS,
                 output_path=output_path,
                 requested_duration_seconds=duration,
@@ -239,6 +243,7 @@ class VideoRecorder:
                 codec=codec_used,
                 camera_index=config.camera_index,
             )
+            return self._apply_post_record_hook(result)
         except KeyboardInterrupt:
             self._cleanup_partial(writer, output_path)
             raise
@@ -270,6 +275,37 @@ class VideoRecorder:
                 self._manager.close()
             if not started:
                 pass  # explicit no-op guard for linters
+
+    def _apply_post_record_hook(
+        self, result: RecordingResult
+    ) -> RecordingResult:
+        """Run the optional post-record hook (vault encryption).
+
+        A hook failure is logged and swallowed: the recording itself
+        already succeeded and remains valid plaintext.  The hook may
+        return the encrypted file's path, attached to the result.
+
+        Args:
+            result: Verified successful recording result.
+
+        Returns:
+            RecordingResult: Result with ``encrypted_path`` attached
+                when the hook produced one.
+        """
+        if self._on_recorded is None:
+            return result
+        try:
+            encrypted = self._on_recorded(result)
+        except Exception:  # noqa: BLE001 - hook must not lose a good recording
+            logger.exception(
+                "Post-record hook failed; recording remains plaintext"
+            )
+            return result
+        if encrypted is None:
+            return result
+        from dataclasses import replace
+
+        return replace(result, encrypted_path=Path(encrypted))
 
     def _capture_loop(
         self,

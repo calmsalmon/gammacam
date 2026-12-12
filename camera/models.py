@@ -70,6 +70,8 @@ class RecordingResult:
         codec: Four-character codec actually used, when known.
         error: Human-readable failure detail, or ``None`` on success.
         camera_index: Index of the camera that was recorded from.
+        encrypted_path: When the encrypted-vault integration stored
+            an encrypted copy, its path; ``None`` otherwise.
     """
 
     status: RecordingStatus
@@ -84,12 +86,23 @@ class RecordingResult:
     codec: str = ""
     error: str | None = None
     camera_index: int = 0
+    encrypted_path: Path | None = None
 
     @property
     def is_success(self) -> bool:
-        """Return True when the recording completed and was verified."""
-        return self.status is RecordingStatus.SUCCESS and (
-            self.output_path is not None and self.output_path.exists()
+        """Return True when the recording completed and was verified.
+
+        Streaming recordings have no plaintext ``output_path`` by
+        design; their success is anchored on the stored encrypted
+        artifact instead.
+        """
+        if self.status is not RecordingStatus.SUCCESS:
+            return False
+        if self.output_path is not None:
+            return self.output_path.exists()
+        return (
+            self.encrypted_path is not None
+            and self.encrypted_path.exists()
         )
 
     @property

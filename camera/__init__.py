@@ -42,6 +42,7 @@ from camera.exceptions import (
     VideoWriterError,
 )
 from camera.models import CameraInfo, CameraStatus, RecordingResult, RecordingStatus
+from camera.streaming_recorder import StreamingRecorder
 from camera.video_recorder import VideoRecorder
 
 __all__ = [
@@ -57,6 +58,7 @@ __all__ = [
     "RecordingError",
     "RecordingResult",
     "RecordingStatus",
+    "StreamingRecorder",
     "VideoRecorder",
     "VideoWriterError",
 ]
