@@ -56,9 +56,17 @@ def _open_vault(vault_dir: Path) -> VaultManager:
         vault_dir: Vault directory.
 
     Returns:
-        VaultManager: Unlocked vault.
+        VaultManager: Unlocked vault with SQLite indexing attached
+        (``<vault>/database/recordings.db``), so every finalized
+        recording is indexed automatically.
     """
-    vault = VaultManager(vault_dir)
+    from storage.database_manager import DatabaseManager
+    from storage.recording_indexer import RecordingIndexer
+
+    db = DatabaseManager(vault_dir / "database" / "recordings.db")
+    db.initialize()
+    indexer = RecordingIndexer(db, vault_dir)
+    vault = VaultManager(vault_dir, indexer=indexer)
     vault.open_with_password(_password_from_env_or_prompt())
     return vault
 
@@ -206,6 +214,37 @@ def _cmd_retrieve(args: argparse.Namespace) -> int:
         vault.lock()
 
 
+def _cmd_export(args: argparse.Namespace) -> int:
+    """Export one recording as a validated playable video file."""
+    from security.video_export import ExportStatus, export_recording
+
+    vault = _open_vault(Path(args.vault))
+    try:
+        destination = (
+            Path(args.destination)
+            if args.destination
+            else Path.cwd() / f"{args.recording[:12]}.mkv"
+        )
+        result = export_recording(
+            vault,
+            args.recording,
+            destination,
+            overwrite=bool(args.overwrite),
+        )
+        if result.status is ExportStatus.SUCCESS:
+            print(f"Exported: {result.destination}")
+            print(
+                f"  {result.file_size_bytes} bytes, {result.container}, "
+                f"{result.width}x{result.height}, {result.duration_seconds:.1f}s"
+            )
+            print("Note: this export is plaintext and no longer vault-protected.")
+            return 0
+        print(f"Export failed: {result.error}", file=sys.stderr)
+        return 1
+    finally:
+        vault.lock()
+
+
 def _cmd_change_password(args: argparse.Namespace) -> int:
     """Change the master password (re-wraps the master key only)."""
     from security.password_manager import prompt_new_password
@@ -309,6 +348,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Allow replacing an existing destination file",
     )
 
+    p_export = sub.add_parser(
+        "export", help="Export a recording as a validated playable video"
+    )
+    _add_vault(p_export)
+    p_export.add_argument("recording", help="Recording id (or prefix)")
+    p_export.add_argument(
+        "--destination", default=None,
+        help="Output path (default: ./<id>.mkv, extension auto-corrected)",
+    )
+    p_export.add_argument(
+        "--overwrite", action="store_true",
+        help="Allow replacing an existing destination file",
+    )
+
     p_change = sub.add_parser(
         "change-password", help="Change the master password"
     )
@@ -335,6 +388,7 @@ def main(argv: list[str] | None = None) -> int:
         "list": _cmd_list,
         "record": _cmd_record,
         "retrieve": _cmd_retrieve,
+        "export": _cmd_export,
         "change-password": _cmd_change_password,
         "benchmark": _cmd_benchmark,
     }
