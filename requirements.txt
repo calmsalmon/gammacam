@@ -1,0 +1,3 @@
+# NeoDev 2026 dependencies (setup only: pip install -r requirements.txt)
+opencv-python>=4.8
+numpy>=1.26
