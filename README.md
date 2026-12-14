@@ -3,7 +3,7 @@ Repository for NeoDev 2026. Made by team AlphaTech, consisting of:
 
 * [Vaibhav K](https://github.com)
 * [Bokang Cui](https://github.com)
-* [Aris Chan](https://github.com)
+* [Aris Chan](https://github.com/calmsalmon)
 * [Aaron George](https://github.com)
 * [Alex Shevkoplyas](https://github.com/MrShevCoding)
 * [Aydan Jia](https://github.com)
