@@ -1,0 +1,18 @@
+{
+  "cameras": [
+    {
+      "camera_id": "camera_usb0",
+      "name": "USB camera 0 (Logitech CH2783)",
+      "kind": "usb",
+      "device_index": 0,
+      "source_url": "",
+      "bridge_host": "",
+      "bridge_port": 0,
+      "group": "",
+      "width": 1280,
+      "height": 720,
+      "fps": 30.0,
+      "enabled": true
+    }
+  ]
+}

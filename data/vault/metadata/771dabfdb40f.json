@@ -1,0 +1,15 @@
+{
+  "recording_id": "771dabfdb40f4382ac1f081135d77a58",
+  "vault_id": "f35458ad67294c4697501aa88a6b17fa",
+  "created_at": "2026-12-13T02:20:28.969052+00:00",
+  "duration_seconds": 12.790195499999754,
+  "width": 1280,
+  "height": 720,
+  "fps": 12.665951822237831,
+  "plaintext_size": 1094295,
+  "ciphertext_size": 1094573,
+  "chunk_count": 2,
+  "frame_count": 162,
+  "camera_index": 0,
+  "codec": "libx264"
+}

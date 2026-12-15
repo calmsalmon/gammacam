@@ -1,0 +1,18 @@
+{
+  "vault_id": "f35458ad67294c4697501aa88a6b17fa",
+  "format_version": 1,
+  "argon2id": {
+    "time_cost": 3,
+    "memory_cost_kib": 65536,
+    "parallelism": 1,
+    "hash_len": 32,
+    "salt_len": 16
+  },
+  "salt_hex": "fdccf6b6257e48941d747b6d908a2708",
+  "wrap_nonce_hex": "685f6254ad2e04657f5c1dba",
+  "wrapped_master_key_hex": "8eaa86036b78e6f0c027ae5f61b3bdd7f14d44b35bdf0f03fbe3e00ac33ad1759b8a981657f9c8f404337a5ad25b335d",
+  "recovery_enabled": false,
+  "recovery_wrap_nonce_hex": "",
+  "wrapped_master_key_recovery_hex": "",
+  "created_at": "2026-12-12T22:50:06.416349+00:00"
+}
