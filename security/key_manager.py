@@ -226,11 +226,10 @@ class KeyManager:
 
 
 def _recovery_kek(recovery_key: bytes) -> bytes:
-    """Derive a KEK from a recovery key via a fixed second Argon2id pass.
+    """Derive a KEK from a recovery key.
 
-    The recovery secret is already 256 random bits, so a single
-    SHA-256-free expansion is unnecessary; Argon2id with a small fixed
-    salt namespace keeps the derivation uniform with password KEKs.
+    The recovery secret is already 256 random bits, so it only needs
+    domain separation from the password KEK namespace:
 
     Args:
         recovery_key: Raw recovery secret bytes.

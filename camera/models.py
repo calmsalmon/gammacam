@@ -123,6 +123,3 @@ class _RecordingCounters:
     frames_captured: int = 0
     frames_dropped: int = 0
     started_at: float = 0.0
-
-
-__all__ += ["_RecordingCounters"]

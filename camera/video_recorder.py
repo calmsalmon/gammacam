@@ -198,7 +198,6 @@ class VideoRecorder:
         codec_used = ""
         width = height = 0
         opened_here = False
-        started = self._clock()
         try:
             self._ensure_output_dir(target_dir)
             opened_here = self._open_manager()
@@ -273,8 +272,6 @@ class VideoRecorder:
                 writer.release()
             if opened_here:
                 self._manager.close()
-            if not started:
-                pass  # explicit no-op guard for linters
 
     def _apply_post_record_hook(
         self, result: RecordingResult
@@ -510,6 +507,3 @@ class VideoRecorder:
                 output_path.unlink()
         except OSError:
             logger.debug("Could not delete partial %s", output_path, exc_info=True)
-
-
-__all__ += ["_WriterLike"]

@@ -1,10 +1,46 @@
-# Local runtime data (vault, exports, acceptance artifacts) — never commit secrets/recordings
-data/
-acceptance_*.jpg
-acceptance_*.mkv
-
-# Python caches (existing tracked .pyc files are untouched by this rule)
+# Python bytecode and caches
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments and local tooling
 .venv/
+venv/
+*.egg-info/
+
+# Runtime data: the vault, recordings, and exports are user data,
+# not source. The app creates data/vault/ and data/exports/ on
+# first run; keep them out of git. (data/cameras.json is the
+# tracked example camera config and stays committed.)
+data/vault/
+data/exports/
+recordings/
+exports/
+acceptance_*.jpg
+acceptance_*.mkv
+portable_vault/
+*.enc
+*.part
+*.mp4
+*.avi
+*.mkv
+
+# Local configuration / secrets (use a template instead)
+.env
+.env.*
+!.env.example
+
+# SQLite leftovers
+*.db
+*.db-shm
+*.db-wal
+*.sqlite3
+
+# Editor / OS noise
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
