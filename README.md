@@ -1,4 +1,4 @@
-# NeoDev 2026
+# GammaCam - NeoDev 2026
 
 > **Disclaimer:** This entire project was vibe coded — written with
 > AI assistance during a hackathon sprint. Review the code before
