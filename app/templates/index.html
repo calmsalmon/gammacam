@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NeoDev 2026 — Local Security</title>
+  <!-- All assets are bundled locally: no CDN, no internet required. -->
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <div class="logo">NeoDev 2026</div>
+  <nav aria-label="Primary">
+    <button data-page="dashboard" class="active">Dashboard</button>
+    <button data-page="live">Live monitoring</button>
+    <button data-page="recordings">Recordings</button>
+    <button data-page="events">Events</button>
+    <button data-page="cameras">Cameras</button>
+    <button data-page="settings">Health &amp; help</button>
+  </nav>
+  <div class="conn-indicator" title="Internet, local network, and camera states are separate. Losing the internet never disables local security features.">
+    <span id="conn-dot" class="dot"></span>
+    <span>
+      <span id="conn-label">Checking…</span><br>
+      <span id="conn-detail" class="muted"></span>
+    </span>
+  </div>
+</header>
+
+<main>
+  <div id="vault-banner" class="banner" style="display:none"></div>
+  <p id="dashboard-error" class="banner bad" style="display:none"></p>
+
+  <!-- Dashboard -->
+  <section id="page-dashboard" class="page active">
+    <h1>Local security dashboard</h1>
+    <p>Free, offline-capable, and local-first: no account, subscription, Wi-Fi, or internet is required for cameras, recording, encrypted playback, search, or health monitoring on this computer.</p>
+    <div id="vault-note" class="banner"></div>
+    <div id="detection-note" class="banner"></div>
+    <div class="cards">
+      <div class="card"><div class="label">Application</div><div class="value" id="stat-app">—</div></div>
+      <div class="card"><div class="label">Cameras connected</div><div class="value" id="stat-cameras">—</div><div class="sub">Live/on-demand streams only</div></div>
+      <div class="card"><div class="label">Encrypted vault</div><div class="value" id="stat-vault">—</div></div>
+      <div class="card"><div class="label">Encryption</div><div class="value" id="stat-encryption">—</div></div>
+      <div class="card"><div class="label">Recording service</div><div class="value" id="stat-recording">—</div></div>
+      <div class="card"><div class="label">Storage free</div><div class="value" id="stat-storage">—</div></div>
+      <div class="card"><div class="label">Detection (local AI)</div><div class="value" id="stat-detection">—</div></div>
+      <div class="card"><div class="label">Last successful recording</div><div class="value" id="stat-lastrec">—</div></div>
+    </div>
+    <h2>Quick start</h2>
+    <ol>
+      <li>Create/unlock the encrypted vault on the <strong>Recordings</strong> page.</li>
+      <li>Plug in a USB camera (or configure Ethernet/Bluetooth-bridge/IP on <strong>Cameras</strong>), then open <strong>Live monitoring</strong> and press <strong>Start</strong> — you will see real footage, not a placeholder.</li>
+      <li>Record, search, play, and download recordings locally — all offline.</li>
+    </ol>
+    <p class="muted">Mock cameras are demo-only and are labelled “MOCK / DEMO” everywhere. Disconnected cameras show their real error.</p>
+    <button id="btn-refresh" class="primary">Refresh status</button>
+  </section>
+
+  <!-- Live monitoring -->
+  <section id="page-live" class="page">
+    <h1>Live monitoring</h1>
+    <p>Only cameras you select are decoded. Layouts: single, 2, 4 (3×3 grid up to 9), 16 (4×4). Use full-screen per tile; grouping is set on the Cameras page.</p>
+    <div class="toolbar">
+      <label>Layout
+        <select id="layout-select">
+          <option value="1">Single</option>
+          <option value="2">2 cameras</option>
+          <option value="4" selected>4 cameras</option>
+          <option value="9">9 cameras</option>
+          <option value="16">16 cameras</option>
+          <option value="0">Custom selection (all selected)</option>
+        </select>
+      </label>
+      <button id="btn-start-selected" class="primary">Start visible streams</button>
+      <button id="btn-stop-selected">Stop visible streams</button>
+    </div>
+    <div id="camera-picker" class="toolbar" aria-label="Camera selection"></div>
+    <div id="live-grid" class="grid cols-1"></div>
+  </section>
+
+  <!-- Recordings -->
+  <section id="page-recordings" class="page">
+    <h1>Recordings (encrypted, local)</h1>
+    <p>Stored with the existing AES-256-GCM vault on this computer. Search runs against the local index — no decryption needed to search, and no cloud involved.</p>
+
+    <h2>Vault</h2>
+    <div class="toolbar">
+      <input id="vault-password" type="password" placeholder="Vault password (12+ chars to create)" autocomplete="off">
+      <label style="flex-direction:row;align-items:center;gap:6px;color:var(--text)">
+        <input id="vault-recovery" type="checkbox"> Enable one-time recovery key
+      </label>
+      <button id="btn-create-vault">Create vault</button>
+      <button id="btn-unlock-vault" class="primary">Unlock</button>
+      <button id="btn-lock-vault">Lock</button>
+    </div>
+    <p class="muted">The password lives only in this page’s memory and is never stored by the app. Recovery keys, if enabled, are shown once.</p>
+
+    <h2>Record now</h2>
+    <div class="toolbar">
+      <label>Camera
+        <select id="record-camera"></select>
+      </label>
+      <label>Duration (seconds)
+        <input id="record-duration" type="number" value="10" min="1" max="3600">
+      </label>
+      <button id="btn-record" class="primary">Record (encrypted)</button>
+      <button id="btn-refresh-sessions">Refresh sessions</button>
+    </div>
+    <p class="muted">USB note: Windows allows one program per USB camera. If live preview already owns the USB camera, stop preview first or recording will report the conflict instead of silently failing.</p>
+    <div id="sessions-list" class="cards"></div>
+
+    <h2>Search recordings</h2>
+    <div class="toolbar">
+      <input id="rec-search" type="search" placeholder="Search by recording id…">
+      <select id="rec-camera"><option value="">All cameras</option></select>
+      <button id="btn-search-recordings" class="primary">Search locally</button>
+    </div>
+    <p id="recordings-note" class="muted"></p>
+    <video id="player" class="player" controls style="display:none"></video>
+    <table>
+      <thead><tr><th>When</th><th>Recording</th><th>Camera</th><th>Duration</th><th>Encrypted size</th><th>Tags</th><th>Actions</th></tr></thead>
+      <tbody id="recordings-body"></tbody>
+    </table>
+  </section>
+
+  <!-- Events -->
+  <section id="page-events" class="page">
+    <h1>Detection events (local AI)</h1>
+    <p id="events-detection-note" class="muted"></p>
+    <div id="events-errors"></div>
+    <div id="events-list" class="cards"></div>
+    <p class="muted">Detection uses locally installed models only — no paid AI APIs. When the backend is unavailable the UI says so and shows no fabricated events.</p>
+  </section>
+
+  <!-- Cameras -->
+  <section id="page-cameras" class="page">
+    <h1>Cameras &amp; connections</h1>
+    <p>No Wi-Fi required. Supported locally: USB (Logitech CH2783 UVC), wired Ethernet / local IP (RTSP/MJPEG), Bluetooth cameras via a bridge device on the local network, and clearly-labelled mock/demo cameras.</p>
+    <div id="cameras-list" class="cards"></div>
+    <h2 id="camera-form-title">Add / edit camera</h2>
+    <form id="camera-form">
+      <div class="row">
+        <label>Camera ID<input id="cam-id" required placeholder="camera_usb0"></label>
+        <label>Name<input id="cam-name" placeholder="Front door camera"></label>
+        <label>Connection
+          <select id="cam-kind">
+            <option value="usb">USB</option>
+            <option value="ethernet_ip">Ethernet / IP (RTSP/MJPEG)</option>
+            <option value="bluetooth_bridge">Bluetooth bridge (Ethernet)</option>
+            <option value="mock">Mock (demo only)</option>
+          </select>
+        </label>
+        <label>Group<input id="cam-group" placeholder="optional e.g. perimeter"></label>
+      </div>
+      <div class="row">
+        <label>USB device index<input id="cam-index" type="number" value="0"></label>
+        <label>RTSP/MJPEG URL<input id="cam-url" placeholder="rtsp://192.168.1.50/stream (local only)"></label>
+        <label>Bridge host<input id="cam-bridge-host" placeholder="192.168.1.40 or 127.0.0.1"></label>
+        <label>Bridge port<input id="cam-bridge-port" type="number" placeholder="0"></label>
+      </div>
+      <div class="row">
+        <label>Width<input id="cam-width" type="number" value="1280"></label>
+        <label>Height<input id="cam-height" type="number" value="720"></label>
+        <label>FPS<input id="cam-fps" type="number" value="30" step="1"></label>
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--text)"><input id="cam-enabled" type="checkbox" checked> Enabled</label>
+      </div>
+      <div class="row">
+        <button type="submit" class="primary">Save camera</button>
+        <button type="button" id="btn-new-camera">New camera</button>
+      </div>
+    </form>
+    <p class="muted">Bluetooth cameras: a bridge computer/device terminates Bluetooth and forwards the stream over your local Ethernet/loopback to this app (see docs/OFFLINE_INSTALL.md). URLs and bridge hosts are used only on your local network.</p>
+  </section>
+
+  <!-- Settings / health -->
+  <section id="page-settings" class="page">
+    <h1>System health &amp; help</h1>
+    <div id="settings-health" class="card"></div>
+    <h2>Offline checklist</h2>
+    <ul class="checklist">
+      <li>Dashboard, live USB/Ethernet/Bluetooth-bridge preview, encrypted recording, playback, download, local search, events, and health all work with no internet.</li>
+      <li>Internet, local-network, and per-camera states are shown separately in the header and on each tile.</li>
+      <li>Recording continues if the internet drops mid-clip (camera + computer permitting).</li>
+      <li>Stopping preview frees the USB device for recording; conflicts are reported honestly.</li>
+      <li>Full install/startup/troubleshooting steps: <code>docs/OFFLINE_INSTALL.md</code> in the repository (also works offline — it is already on this computer).</li>
+    </ul>
+  </section>
+</main>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

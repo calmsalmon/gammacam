@@ -237,6 +237,105 @@ class EncryptionManager:
 
     # -- Decryption -----------------------------------------------------------
 
+    def decrypt_iter(
+        self,
+        source: Path,
+        master_key: bytes,
+        expected_vault_id: str | None = None,
+    ) -> Iterator[bytes]:
+        """Yield authenticated plaintext blocks (progressive playback).
+
+        Each block is produced only after its chunk tag verifies —
+        unauthenticated bytes never reach the consumer.  The
+        completion marker is verified at the end; if it is missing
+        or invalid, :class:`IntegrityError` is raised *after* the
+        last data block, and callers must treat the whole recording
+        as invalid (playback reports failure rather than success).
+
+        Args:
+            source: ``.enc`` file to decrypt.
+            master_key: Unlocked vault master key.
+            expected_vault_id: Required header vault id, or ``None``.
+
+        Yields:
+            bytes: Verified plaintext blocks in chunk order.
+
+        Raises:
+            IntegrityError: On any authentication/format failure.
+            FileNotFoundError: If the source does not exist.
+        """
+        source = Path(source)
+        if not source.exists():
+            raise FileNotFoundError(
+                f"Encrypted recording not found: {source}"
+            )
+        with source.open("rb") as src:
+            prefix = src.read(65536)
+            try:
+                header, offset = parse_header(prefix)
+            except ValueError as err:
+                raise IntegrityError(
+                    f"Invalid encrypted file: {err}"
+                ) from err
+            if (
+                expected_vault_id is not None
+                and header.vault_id != expected_vault_id
+            ):
+                raise IntegrityError(
+                    "Recording belongs to a different vault; refusing"
+                )
+            data_key = KeyManager.unwrap_data_key(
+                header.wrapped_key, master_key, header.wrap_nonce
+            )
+            src.seek(offset)
+            sequence = 0
+            verified_final = False
+            while True:
+                head = src.read(17)
+                if len(head) == 0:
+                    break
+                if len(head) < 17:
+                    raise IntegrityError(
+                        f"Truncated chunk header at sequence {sequence}"
+                    )
+                nonce = head[:12]
+                ciphertext_len = int.from_bytes(head[12:16], "big")
+                is_final = bool(head[16] & 0x01)
+                ciphertext = src.read(ciphertext_len)
+                if len(ciphertext) != ciphertext_len:
+                    raise IntegrityError(
+                        f"Truncated chunk at sequence {sequence}"
+                    )
+                if is_final:
+                    aad = build_aad(
+                        header.vault_id, header.recording_id,
+                        sequence, True, sequence,
+                    )
+                    plaintext = self._decrypt_chunk(
+                        data_key, nonce, ciphertext, aad, sequence
+                    )
+                    if plaintext != FINAL_MARKER_PLAINTEXT:
+                        raise IntegrityError(
+                            "Invalid completion marker payload"
+                        )
+                    verified_final = True
+                    if src.read(1):
+                        raise IntegrityError(
+                            "Trailing data after completion marker"
+                        )
+                    break
+                aad = build_aad(
+                    header.vault_id, header.recording_id, sequence, False
+                )
+                yield self._decrypt_chunk(
+                    data_key, nonce, ciphertext, aad, sequence
+                )
+                sequence += 1
+            if not verified_final:
+                raise IntegrityError(
+                    "Missing completion marker; recording is incomplete"
+                )
+
     def decrypt_file(
         self,
         source: Path,

@@ -37,12 +37,20 @@ from security.models import (
 )
 from security.recording_retriever import RecordingRetriever
 from security.vault_manager import VaultManager
+from security.video_export import (
+    ExportResult,
+    ExportStatus,
+    export_recording,
+)
 
 __all__ = [
     "Argon2idParams",
     "AuthenticationError",
     "ConfigurationError",
     "EncryptionManager",
+    "ExportResult",
+    "ExportStatus",
+    "export_recording",
     "IntegrityError",
     "KeyManager",
     "PasswordPolicyError",
